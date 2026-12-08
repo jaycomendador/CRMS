@@ -44,8 +44,8 @@ export default function RoomHistory() {
     async function fetchLogs() {
       try {
         const [historyResponse, facultyResponse] = await Promise.all([
-          fetch('http://localhost:5000/api/history'),
-          fetch('http://localhost:5000/api/faculty')
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/history`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/faculty`)
         ])
         const history = historyResponse.ok ? await historyResponse.json() : []
         const faculty = facultyResponse.ok ? await facultyResponse.json() : []

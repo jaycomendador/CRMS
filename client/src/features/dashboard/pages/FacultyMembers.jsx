@@ -23,7 +23,7 @@ const DEPARTMENTS = [
   'Humanities'
 ]
 
-const API = 'http://localhost:5000/api/faculty'
+const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/faculty'
 
 export default function FacultyMembers({ facultyList = [], setFacultyList, isLoading = false }) {
   const [searchQuery, setSearchQuery] = useState('')

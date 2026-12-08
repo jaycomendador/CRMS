@@ -19,7 +19,7 @@ import {
   X
 } from 'lucide-react'
 
-const SOCKET_URL = 'http://localhost:5000'
+const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000'
 
 const STORAGE_KEY_PREFIX = 'crms_chat_thread_'
 
@@ -283,7 +283,7 @@ export default function ChatModal({ isOpen, onClose, facultyList = [], currentUs
       setMessages(prev => [...prev, optimisticMsg])
       setInputMessage('')
 
-      fetch(`http://localhost:5000/api/messages/faculty/${selectedContact._id}`, {
+      fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/messages/faculty/${selectedContact._id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

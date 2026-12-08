@@ -79,7 +79,7 @@ export default function Rooms() {
 
     async function fetchRooms() {
       try {
-        const res = await fetch('http://localhost:5000/api/rooms')
+        const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`)
         if (res.ok) {
           const data = await res.json()
           if (isMounted && Array.isArray(data) && data.length > 0) {
@@ -136,7 +136,7 @@ export default function Rooms() {
     let isMounted = true
     async function fetchFaculty() {
       try {
-        const res = await fetch('http://localhost:5000/api/faculty')
+        const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/faculty`)
         if (res.ok) {
           const data = await res.json()
           if (isMounted) setFacultyList(Array.isArray(data) ? data : [])
@@ -230,7 +230,7 @@ export default function Rooms() {
     }))
 
     try {
-      const res = await fetch('http://localhost:5000/api/rooms', {
+      const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newRoomsPayload)
@@ -260,7 +260,7 @@ export default function Rooms() {
 
     try {
       if (!selectedRoom._id.startsWith('rm-')) {
-        await fetch(`http://localhost:5000/api/rooms/${selectedRoom._id}`, {
+        await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms/${selectedRoom._id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(editFormData)
@@ -280,7 +280,7 @@ export default function Rooms() {
 
     try {
       if (!id.startsWith('rm-')) {
-        await fetch(`http://localhost:5000/api/rooms/${id}`, { method: 'DELETE' })
+        await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms/${id}`, { method: 'DELETE' })
       }
     } catch {
       setNotice('Unable to delete the room from the database.')
@@ -295,14 +295,14 @@ export default function Rooms() {
 
     try {
       if (!room._id.startsWith('rm-')) {
-        const response = await fetch(`http://localhost:5000/api/rooms/${room._id}`, {
+        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms/${room._id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: newStatus, assignedTo: updated.assignedTo })
         })
         if (!response.ok) throw new Error('Room update failed')
       }
-      await fetch('http://localhost:5000/api/history', {
+      await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/history`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

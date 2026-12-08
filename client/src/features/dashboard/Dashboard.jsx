@@ -139,9 +139,9 @@ function DashboardHome({ organizationName, setActiveItem }) {
     async function loadDashboardData() {
       try {
         const responses = await Promise.all([
-          fetch('http://localhost:5000/api/rooms'),
-          fetch('http://localhost:5000/api/events'),
-          fetch('http://localhost:5000/api/history')
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/history`)
         ])
         const values = await Promise.all(responses.map(response => response.ok ? response.json() : []))
         if (isMounted) setData({
@@ -224,7 +224,7 @@ export default function Dashboard({ staff, onLogout }) {
     let isMounted = true
     async function fetchEvents() {
       try {
-        const res = await fetch('http://localhost:5000/api/events')
+        const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events`)
         if (res.ok) {
           const data = await res.json()
           if (isMounted && Array.isArray(data)) {
@@ -261,7 +261,7 @@ export default function Dashboard({ staff, onLogout }) {
 
   useEffect(() => {
     let isMounted = true
-    fetch('http://localhost:5000/api/faculty')
+    fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/faculty`)
       .then(response => response.ok ? response.json() : [])
       .then(data => { if (isMounted) setFacultyList(Array.isArray(data) ? data : []) })
       .catch(() => {})

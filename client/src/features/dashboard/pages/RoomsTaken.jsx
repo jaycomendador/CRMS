@@ -18,8 +18,8 @@ export default function RoomsTaken({ onDone }) {
     async function loadAssignments() {
       try {
         const [roomsResponse, facultyResponse] = await Promise.all([
-          fetch('http://localhost:5000/api/rooms'),
-          fetch('http://localhost:5000/api/faculty')
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/faculty`)
         ])
         const [rooms, faculty] = await Promise.all([
           roomsResponse.ok ? roomsResponse.json() : [],
@@ -60,14 +60,14 @@ export default function RoomsTaken({ onDone }) {
 
   async function handleDone(assignment) {
     try {
-      const roomResponse = await fetch(`http://localhost:5000/api/rooms/${assignment._id}`, {
+      const roomResponse = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms/${assignment._id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'Available', assignedTo: '' })
       })
       if (!roomResponse.ok) throw new Error('Room update failed')
 
-      const historyResponse = await fetch('http://localhost:5000/api/history', {
+      const historyResponse = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/history`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

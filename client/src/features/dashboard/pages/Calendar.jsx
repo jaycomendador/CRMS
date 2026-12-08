@@ -72,9 +72,9 @@ export default function Calendar() {
     async function fetchCalendarData() {
       try {
         const [eventsResponse, roomsResponse, facultyResponse] = await Promise.all([
-          fetch('http://localhost:5000/api/events'),
-          fetch('http://localhost:5000/api/rooms'),
-          fetch('http://localhost:5000/api/faculty')
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/faculty`)
         ])
         const [eventsData, roomsData, facultyData] = await Promise.all([
           eventsResponse.ok ? eventsResponse.json() : [],
@@ -207,7 +207,7 @@ export default function Calendar() {
 
     if (activeModal === 'add') {
       try {
-        const res = await fetch('http://localhost:5000/api/events', {
+        const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(formData)
@@ -226,7 +226,7 @@ export default function Calendar() {
 
       try {
         if (!selectedEvent._id.startsWith('evt-')) {
-          await fetch(`http://localhost:5000/api/events/${selectedEvent._id}`, {
+          await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events/${selectedEvent._id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(formData)
@@ -247,7 +247,7 @@ export default function Calendar() {
 
     try {
       if (!eventId.startsWith('evt-')) {
-        await fetch(`http://localhost:5000/api/events/${eventId}`, { method: 'DELETE' })
+        await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events/${eventId}`, { method: 'DELETE' })
       }
     } catch {
       setActiveModal(null)
@@ -263,7 +263,7 @@ export default function Calendar() {
 
     try {
       if (!evt._id.startsWith('evt-')) {
-        await fetch(`http://localhost:5000/api/events/${evt._id}`, {
+        await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events/${evt._id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: nextStatus })

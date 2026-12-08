@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: crms-server
+    env: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: SUPABASE_URL
+        value: https://jrlcfkispapkkmpwuwnv.supabase.co
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: PASSWORD_PEPPER
+        value: roomwise-development-pepper
+      - key: PORT
+        value: 10000

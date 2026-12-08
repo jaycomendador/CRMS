@@ -36,7 +36,7 @@ export default function AddFaculty({ onFacultyAdded }) {
   const [buildingsLoading, setBuildingsLoading] = useState(true)
 
   useEffect(() => {
-    fetch('http://localhost:5000/api/rooms')
+    fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`)
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {
@@ -61,7 +61,7 @@ export default function AddFaculty({ onFacultyAdded }) {
     setStatusNotice(null)
 
     try {
-      const res = await fetch('http://localhost:5000/api/faculty', {
+      const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/faculty`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData)

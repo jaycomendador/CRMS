@@ -96,9 +96,9 @@ export default function BuildingStructure() {
     async function loadRooms() {
       try {
         const [roomsResponse, facultyResponse, eventsResponse] = await Promise.all([
-          fetch('http://localhost:5000/api/rooms'),
-          fetch('http://localhost:5000/api/faculty'),
-          fetch('http://localhost:5000/api/events')
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/faculty`),
+          fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/events`)
         ])
         if (!roomsResponse.ok) return
 
@@ -142,13 +142,13 @@ export default function BuildingStructure() {
 
     if (room._id) {
       try {
-        const response = await fetch(`http://localhost:5000/api/rooms/${room._id}`, {
+        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms/${room._id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: nextStatus, assignedTo: nextAssignedTo })
         })
         if (!response.ok) throw new Error('Status update failed')
-        const historyResponse = await fetch('http://localhost:5000/api/history', {
+        const historyResponse = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/history`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -198,7 +198,7 @@ export default function BuildingStructure() {
 
     let createdRoom
     try {
-      const response = await fetch('http://localhost:5000/api/rooms', {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/rooms`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(roomPayload)

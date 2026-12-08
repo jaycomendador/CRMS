@@ -1,16 +1,9 @@
 const express = require("express");
 const cors = require("cors");
-const mongoose = require("mongoose");
 const crypto = require("crypto");
 const path = require("path");
 require("dotenv").config();
-const Staff = require("./models/Staff");
-const Admin = require("./models/Admin");
-const Event = require("./models/Event");
-const Faculty = require("./models/Faculty");
-const Room = require("./models/Room");
-const History = require("./models/History");
-const Message = require("./models/Message");
+const { getSupabase } = require("./db");
 const { sendInstructorEmail } = require("./utils/mailer");
 
 const http = require("http");
@@ -73,16 +66,36 @@ app.get("/api/download/source", (req, res) => {
     });
 });
 
-mongoose
-    .connect(process.env.MONGO_URI, {
-        serverSelectionTimeoutMS: 5000
-    })
-    .then(() => {
-        console.log("MongoDB connected");
-    })
-    .catch((error) => {
-        console.error("MongoDB connection error:", error);
-    });
+// ── Supabase helpers ────────────────────────────────────────────────────────
+
+// Supabase returns rows keyed by `id`. The CRMS frontend reads `_id` (and, in a
+// few places, `id`), so every outbound record carries both.
+function clientRecord(record) {
+    if (!record) return null;
+    return { ...record, id: record.id, _id: record.id };
+}
+
+function clientRecords(records) {
+    if (!Array.isArray(records)) return clientRecord(records);
+    return records.map(clientRecord);
+}
+
+// Strip sensitive fields before sending records to the frontend.
+function safeRecord(record) {
+    if (!record) return null;
+    const { passwordHash, ...rest } = record;
+    return { ...rest, id: rest.id, _id: rest.id };
+}
+
+function safeRecords(records) {
+    if (!Array.isArray(records)) return safeRecord(records);
+    return records.map(safeRecord);
+}
+
+function throwSupabaseError(error, fallback) {
+    console.error("Supabase error:", error);
+    throw new Error(fallback || "Database operation failed.");
+}
 
 function hashPassword(password) {
     return new Promise((resolve, reject) => {
@@ -102,7 +115,7 @@ async function passwordsMatch(password, passwordHash) {
 
 function adminResponse(admin) {
     return {
-        id: admin._id,
+        id: admin.id,
         name: admin.name,
         organizationName: admin.organizationName,
         email: admin.email,
@@ -110,7 +123,8 @@ function adminResponse(admin) {
     };
 }
 
-// Administrator accounts are kept separate from regular staff accounts.
+// ── Administrator routes ────────────────────────────────────────────────────
+
 app.post("/api/admin/auth/register", async (req, res) => {
     try {
         const { name, organizationName, email, password } = req.body;
@@ -122,16 +136,22 @@ app.post("/api/admin/auth/register", async (req, res) => {
         }
 
         const normalizedEmail = email.trim().toLowerCase();
-        if (await Admin.findOne({ email: normalizedEmail })) {
+        const { data: existing } = await getSupabase()
+            .from("admins")
+            .select("id")
+            .eq("email", normalizedEmail)
+            .single();
+        if (existing) {
             return res.status(409).json({ message: "An administrator account already exists for this email." });
         }
 
-        const admin = await Admin.create({
-            name: name.trim(),
-            organizationName: organizationName.trim(),
-            email: normalizedEmail,
-            passwordHash: await hashPassword(password)
-        });
+        const { data: admin, error } = await getSupabase()
+            .from("admins")
+            .insert([{ name: name.trim(), organizationName: organizationName.trim(), email: normalizedEmail, passwordHash: await hashPassword(password) }])
+            .select()
+            .single();
+        if (error) throwSupabaseError(error, "Unable to create the administrator account.");
+
         return res.status(201).json({ message: "Administrator account created.", admin: adminResponse(admin) });
     } catch (error) {
         console.error("Administrator registration error:", error);
@@ -146,8 +166,12 @@ app.post("/api/admin/auth/login", async (req, res) => {
         if (!normalizedEmail || !password) {
             return res.status(400).json({ message: "Enter your administrator email and password." });
         }
-        const admin = await Admin.findOne({ email: normalizedEmail }).select("+passwordHash");
-        if (!admin || !(await passwordsMatch(password, admin.passwordHash))) {
+        const { data: admin, error } = await getSupabase()
+            .from("admins")
+            .select("*")
+            .eq("email", normalizedEmail)
+            .single();
+        if (error || !admin || !(await passwordsMatch(password, admin.passwordHash))) {
             return res.status(401).json({ message: "Invalid administrator email or password." });
         }
         return res.json({ message: "Administrator signed in.", admin: adminResponse(admin) });
@@ -156,6 +180,8 @@ app.post("/api/admin/auth/login", async (req, res) => {
         return res.status(500).json({ message: "Unable to sign in right now." });
     }
 });
+
+// ── Staff auth routes ───────────────────────────────────────────────────────
 
 app.post("/api/auth/register", async (req, res) => {
     try {
@@ -169,21 +195,25 @@ app.post("/api/auth/register", async (req, res) => {
         }
 
         const normalizedEmail = email.trim().toLowerCase();
-        const existingStaff = await Staff.findOne({ email: normalizedEmail });
+        const { data: existingStaff } = await getSupabase()
+            .from("staffs")
+            .select("id")
+            .eq("email", normalizedEmail)
+            .single();
         if (existingStaff) {
             return res.status(409).json({ message: "A staff account already exists for this email." });
         }
 
-        const staff = await Staff.create({
-            accountType,
-            organizationName,
-            email: normalizedEmail,
-            passwordHash: await hashPassword(password)
-        });
+        const { data: staff, error } = await getSupabase()
+            .from("staffs")
+            .insert([{ accountType, organizationName, email: normalizedEmail, passwordHash: await hashPassword(password) }])
+            .select()
+            .single();
+        if (error) throwSupabaseError(error, "Unable to create the staff account.");
 
         return res.status(201).json({
             message: "Staff account created successfully.",
-            staff: { id: staff._id, accountType: staff.accountType, organizationName: staff.organizationName, email: staff.email }
+            staff: { id: staff.id, accountType: staff.accountType, organizationName: staff.organizationName, email: staff.email }
         });
     } catch (error) {
         console.error("Staff registration error:", error);
@@ -200,14 +230,18 @@ app.post("/api/auth/login", async (req, res) => {
             return res.status(400).json({ message: "Enter your staff email and password." });
         }
 
-        const staff = await Staff.findOne({ email: normalizedEmail }).select("+passwordHash");
-        if (!staff || !(await passwordsMatch(password, staff.passwordHash))) {
+        const { data: staff, error } = await getSupabase()
+            .from("staffs")
+            .select("*")
+            .eq("email", normalizedEmail)
+            .single();
+        if (error || !staff || !(await passwordsMatch(password, staff.passwordHash))) {
             return res.status(401).json({ message: "Invalid staff email or password." });
         }
 
         return res.json({
             message: "Signed in successfully.",
-            staff: { id: staff._id, accountType: staff.accountType, organizationName: staff.organizationName, email: staff.email }
+            staff: { id: staff.id, accountType: staff.accountType, organizationName: staff.organizationName, email: staff.email }
         });
     } catch (error) {
         console.error("Staff login error:", error);
@@ -215,11 +249,17 @@ app.post("/api/auth/login", async (req, res) => {
     }
 });
 
-// Calendar Event Routes
+// ── Calendar Event Routes ───────────────────────────────────────────────────
+
 app.get("/api/events", async (req, res) => {
     try {
-        const events = await Event.find().sort({ date: 1, startTime: 1 });
-        return res.json(events);
+        const { data, error } = await getSupabase()
+            .from("events")
+            .select("*")
+            .order("date", { ascending: true })
+            .order("startTime", { ascending: true });
+        if (error) throwSupabaseError(error, "Failed to fetch events.");
+        return res.json(clientRecords(data));
     } catch (error) {
         console.error("Get events error:", error);
         return res.status(500).json({ message: "Failed to fetch events." });
@@ -228,8 +268,13 @@ app.get("/api/events", async (req, res) => {
 
 app.post("/api/events", async (req, res) => {
     try {
-        const newEvent = await Event.create(req.body);
-        return res.status(201).json(newEvent);
+        const { data, error } = await getSupabase()
+            .from("events")
+            .insert([req.body])
+            .select()
+            .single();
+        if (error) throwSupabaseError(error, "Failed to create event.");
+        return res.status(201).json(clientRecord(data));
     } catch (error) {
         console.error("Create event error:", error);
         return res.status(400).json({ message: "Failed to create event." });
@@ -238,9 +283,14 @@ app.post("/api/events", async (req, res) => {
 
 app.put("/api/events/:id", async (req, res) => {
     try {
-        const updatedEvent = await Event.findByIdAndUpdate(req.params.id, req.body, { new: true });
-        if (!updatedEvent) return res.status(404).json({ message: "Event not found." });
-        return res.json(updatedEvent);
+        const { data, error } = await getSupabase()
+            .from("events")
+            .update(req.body)
+            .eq("id", req.params.id)
+            .select()
+            .single();
+        if (error || !data) return res.status(404).json({ message: "Event not found." });
+        return res.json(clientRecord(data));
     } catch (error) {
         console.error("Update event error:", error);
         return res.status(400).json({ message: "Failed to update event." });
@@ -249,8 +299,13 @@ app.put("/api/events/:id", async (req, res) => {
 
 app.delete("/api/events/:id", async (req, res) => {
     try {
-        const deletedEvent = await Event.findByIdAndDelete(req.params.id);
-        if (!deletedEvent) return res.status(404).json({ message: "Event not found." });
+        const { data, error } = await getSupabase()
+            .from("events")
+            .delete()
+            .eq("id", req.params.id)
+            .select()
+            .single();
+        if (error || !data) return res.status(404).json({ message: "Event not found." });
         return res.json({ message: "Event deleted successfully." });
     } catch (error) {
         console.error("Delete event error:", error);
@@ -258,11 +313,16 @@ app.delete("/api/events/:id", async (req, res) => {
     }
 });
 
-// Faculty Routes
+// ── Faculty Routes ──────────────────────────────────────────────────────────
+
 app.get("/api/faculty", async (req, res) => {
     try {
-        const facultyList = await Faculty.find().sort({ createdAt: -1 });
-        return res.json(facultyList);
+        const { data, error } = await getSupabase()
+            .from("faculty")
+            .select("*")
+            .order("createdAt", { ascending: false });
+        if (error) throwSupabaseError(error, "Failed to fetch faculty members.");
+        return res.json(safeRecords(data));
     } catch (error) {
         console.error("Get faculty error:", error);
         return res.status(500).json({ message: "Failed to fetch faculty members." });
@@ -278,8 +338,12 @@ app.post("/api/faculty/login", async (req, res) => {
             return res.status(400).json({ message: "Enter your faculty email and password." });
         }
 
-        const faculty = await Faculty.findOne({ email: normalizedEmail }).select("+passwordHash");
-        if (!faculty) {
+        const { data: faculty, error } = await getSupabase()
+            .from("faculty")
+            .select("*")
+            .eq("email", normalizedEmail)
+            .single();
+        if (error || !faculty) {
             return res.status(401).json({ message: "No faculty account found with this email." });
         }
 
@@ -294,24 +358,19 @@ app.post("/api/faculty/login", async (req, res) => {
             }
         } else {
             // First time login for existing faculty record — set initial password to what was provided
-            faculty.passwordHash = await hashPassword(password);
-            await faculty.save();
+            const { error: updateError } = await getSupabase()
+                .from("faculty")
+                .update({ passwordHash: await hashPassword(password) })
+                .eq("id", faculty.id);
+            if (updateError) throwSupabaseError(updateError, "Unable to set initial password.");
         }
 
         return res.json({
             message: "Faculty signed in successfully.",
-            faculty: {
-                _id: faculty._id,
-                id: faculty._id,
-                name: faculty.name,
-                email: faculty.email,
-                department: faculty.department,
-                role: faculty.role,
-                assignedBuilding: faculty.assignedBuilding,
-                assignedRoom: faculty.assignedRoom,
-                phone: faculty.phone,
-                status: faculty.status
-            }
+            faculty: clientRecord({
+                ...faculty,
+                passwordHash: undefined
+            })
         });
     } catch (error) {
         console.error("Faculty login error:", error);
@@ -327,7 +386,11 @@ app.post("/api/faculty", async (req, res) => {
         }
 
         const normalizedEmail = email.trim().toLowerCase();
-        const existing = await Faculty.findOne({ email: normalizedEmail });
+        const { data: existing } = await getSupabase()
+            .from("faculty")
+            .select("id")
+            .eq("email", normalizedEmail)
+            .single();
         if (existing) {
             return res.status(409).json({ message: "A faculty member with this email already exists." });
         }
@@ -335,19 +398,24 @@ app.post("/api/faculty", async (req, res) => {
         const initialPassword = password || "faculty123";
         const passwordHash = await hashPassword(initialPassword);
 
-        const newFaculty = await Faculty.create({
-            name: name.trim(),
-            email: normalizedEmail,
-            department: department || "Computer Science",
-            role: role || "Professor",
-            assignedBuilding: assignedBuilding || "Main Campus",
-            assignedRoom: assignedRoom || "",
-            phone: phone || "",
-            status: status || "Active",
-            passwordHash
-        });
+        const { data: newFaculty, error } = await getSupabase()
+            .from("faculty")
+            .insert([{
+                name: name.trim(),
+                email: normalizedEmail,
+                department: department || "Computer Science",
+                role: role || "Professor",
+                assignedBuilding: assignedBuilding || "Main Campus",
+                assignedRoom: assignedRoom || "",
+                phone: phone || "",
+                status: status || "Active",
+                passwordHash
+            }])
+            .select()
+            .single();
+        if (error) throwSupabaseError(error, "Failed to create faculty member.");
 
-        return res.status(201).json(newFaculty);
+        return res.status(201).json(clientRecord({ ...newFaculty, passwordHash: undefined }));
     } catch (error) {
         console.error("Create faculty error:", error);
         return res.status(400).json({ message: "Failed to create faculty member: " + error.message });
@@ -361,9 +429,14 @@ app.put("/api/faculty/:id", async (req, res) => {
             updateData.passwordHash = await hashPassword(updateData.password);
             delete updateData.password;
         }
-        const updatedFaculty = await Faculty.findByIdAndUpdate(req.params.id, updateData, { new: true });
-        if (!updatedFaculty) return res.status(404).json({ message: "Faculty member not found." });
-        return res.json(updatedFaculty);
+        const { data: updatedFaculty, error } = await getSupabase()
+            .from("faculty")
+            .update(updateData)
+            .eq("id", req.params.id)
+            .select()
+            .single();
+        if (error || !updatedFaculty) return res.status(404).json({ message: "Faculty member not found." });
+        return res.json(clientRecord({ ...updatedFaculty, passwordHash: undefined }));
     } catch (error) {
         console.error("Update faculty error:", error);
         return res.status(400).json({ message: "Failed to update faculty member." });
@@ -372,8 +445,13 @@ app.put("/api/faculty/:id", async (req, res) => {
 
 app.delete("/api/faculty/:id", async (req, res) => {
     try {
-        const deletedFaculty = await Faculty.findByIdAndDelete(req.params.id);
-        if (!deletedFaculty) return res.status(404).json({ message: "Faculty member not found." });
+        const { data: deletedFaculty, error } = await getSupabase()
+            .from("faculty")
+            .delete()
+            .eq("id", req.params.id)
+            .select()
+            .single();
+        if (error || !deletedFaculty) return res.status(404).json({ message: "Faculty member not found." });
         return res.json({ message: "Faculty member deleted successfully." });
     } catch (error) {
         console.error("Delete faculty error:", error);
@@ -381,11 +459,16 @@ app.delete("/api/faculty/:id", async (req, res) => {
     }
 });
 
-// Room Routes
+// ── Room Routes ─────────────────────────────────────────────────────────────
+
 app.get("/api/rooms", async (req, res) => {
     try {
-        const rooms = await Room.find().sort({ name: 1 });
-        return res.json(rooms);
+        const { data, error } = await getSupabase()
+            .from("rooms")
+            .select("*")
+            .order("name", { ascending: true });
+        if (error) throwSupabaseError(error, "Failed to fetch rooms.");
+        return res.json(clientRecords(data));
     } catch (error) {
         console.error("Get rooms error:", error);
         return res.status(500).json({ message: "Failed to fetch rooms." });
@@ -394,12 +477,13 @@ app.get("/api/rooms", async (req, res) => {
 
 app.post("/api/rooms", async (req, res) => {
     try {
-        if (Array.isArray(req.body)) {
-            const createdRooms = await Room.insertMany(req.body);
-            return res.status(201).json(createdRooms);
-        }
-        const newRoom = await Room.create(req.body);
-        return res.status(201).json(newRoom);
+        const payload = Array.isArray(req.body) ? req.body : [req.body];
+        const { data, error } = await getSupabase()
+            .from("rooms")
+            .insert(payload)
+            .select();
+        if (error) throwSupabaseError(error, "Failed to create room(s).");
+        return res.status(201).json(clientRecords(data));
     } catch (error) {
         console.error("Create rooms error:", error);
         return res.status(400).json({ message: "Failed to create room(s)." });
@@ -408,9 +492,14 @@ app.post("/api/rooms", async (req, res) => {
 
 app.put("/api/rooms/:id", async (req, res) => {
     try {
-        const updatedRoom = await Room.findByIdAndUpdate(req.params.id, req.body, { new: true });
-        if (!updatedRoom) return res.status(404).json({ message: "Room not found." });
-        return res.json(updatedRoom);
+        const { data: updatedRoom, error } = await getSupabase()
+            .from("rooms")
+            .update(req.body)
+            .eq("id", req.params.id)
+            .select()
+            .single();
+        if (error || !updatedRoom) return res.status(404).json({ message: "Room not found." });
+        return res.json(clientRecord(updatedRoom));
     } catch (error) {
         console.error("Update room error:", error);
         return res.status(400).json({ message: "Failed to update room." });
@@ -419,8 +508,13 @@ app.put("/api/rooms/:id", async (req, res) => {
 
 app.delete("/api/rooms/:id", async (req, res) => {
     try {
-        const deletedRoom = await Room.findByIdAndDelete(req.params.id);
-        if (!deletedRoom) return res.status(404).json({ message: "Room not found." });
+        const { data: deletedRoom, error } = await getSupabase()
+            .from("rooms")
+            .delete()
+            .eq("id", req.params.id)
+            .select()
+            .single();
+        if (error || !deletedRoom) return res.status(404).json({ message: "Room not found." });
         return res.json({ message: "Room deleted successfully." });
     } catch (error) {
         console.error("Delete room error:", error);
@@ -428,11 +522,16 @@ app.delete("/api/rooms/:id", async (req, res) => {
     }
 });
 
-// History Routes
+// ── History Routes ──────────────────────────────────────────────────────────
+
 app.get("/api/history", async (req, res) => {
     try {
-        const historyLogs = await History.find().sort({ createdAt: -1 });
-        return res.json(historyLogs);
+        const { data, error } = await getSupabase()
+            .from("history")
+            .select("*")
+            .order("createdAt", { ascending: false });
+        if (error) throwSupabaseError(error, "Failed to fetch room history logs.");
+        return res.json(clientRecords(data));
     } catch (error) {
         console.error("Get history error:", error);
         return res.status(500).json({ message: "Failed to fetch room history logs." });
@@ -441,15 +540,21 @@ app.get("/api/history", async (req, res) => {
 
 app.post("/api/history", async (req, res) => {
     try {
-        const newLog = await History.create(req.body);
-        return res.status(201).json(newLog);
+        const { data, error } = await getSupabase()
+            .from("history")
+            .insert([req.body])
+            .select()
+            .single();
+        if (error) throwSupabaseError(error, "Failed to create history record.");
+        return res.status(201).json(clientRecord(data));
     } catch (error) {
         console.error("Create history error:", error);
         return res.status(400).json({ message: "Failed to create history record." });
     }
 });
 
-// Email Messaging Route
+// ── Email Messaging Route ───────────────────────────────────────────────────
+
 app.post("/api/messages/send-email", async (req, res) => {
     try {
         const { to, instructorName, senderName, senderEmail, subject, message, room } = req.body;
@@ -478,21 +583,30 @@ app.post("/api/messages/send-email", async (req, res) => {
     }
 });
 
-// Department-Scoped Chat Routes (faculty see only their department's messages)
+// ── Department-Scoped Chat Routes (faculty see only their department's messages) ──
 app.get("/api/messages/department/:department", async (req, res) => {
     try {
         const dept = decodeURIComponent(req.params.department);
-        const deptRegex = new RegExp(`^${dept.trim()}$`, "i");
-        const facultyInDept = await Faculty.find({ department: deptRegex });
-        const facultyIds = facultyInDept.map((f) => f._id.toString());
+        const { data: facultyInDept, error: facultyError } = await getSupabase()
+            .from("faculty")
+            .select("id")
+            .ilike("department", dept);
+        if (facultyError) throwSupabaseError(facultyError, "Failed to fetch faculty members.");
 
-        const messages = await Message.find({
-            $or: [
-                { department: deptRegex },
-                { facultyId: { $in: facultyIds } }
-            ]
-        }).sort({ createdAt: 1 });
-        return res.json(messages);
+        const facultyIds = (facultyInDept || []).map((f) => f.id);
+
+        const filters = [`department.ilike.${dept}`];
+        if (facultyIds.length) {
+            filters.push(`facultyId.in.(${facultyIds.join(",")})`);
+        }
+
+        const { data: messages, error } = await getSupabase()
+            .from("messages")
+            .select("*")
+            .or(filters.join(","))
+            .order("createdAt", { ascending: true });
+        if (error) throwSupabaseError(error, "Failed to fetch department messages.");
+        return res.json(clientRecords(data));
     } catch (error) {
         console.error("Fetch dept messages error:", error);
         return res.status(500).json({ message: "Failed to fetch department messages: " + error.message });
@@ -510,22 +624,31 @@ app.post("/api/messages/department/:department", async (req, res) => {
 
         let assignedFacultyId = facultyId || "";
         if (!assignedFacultyId && senderEmail) {
-            const fac = await Faculty.findOne({ email: senderEmail.trim().toLowerCase() });
-            if (fac) assignedFacultyId = fac._id.toString();
+            const { data: fac } = await getSupabase()
+                .from("faculty")
+                .select("id")
+                .eq("email", senderEmail.trim().toLowerCase())
+                .single();
+            if (fac) assignedFacultyId = fac.id;
         }
 
-        const newMsg = await Message.create({
-            facultyId: assignedFacultyId,
-            department: dept,
-            sender,
-            senderName: senderName || (sender === "admin" ? "Campus Administrator" : "Faculty Member"),
-            senderEmail: senderEmail || "",
-            text,
-            room: room || "",
-            emailDispatched: false,
-            readByAdmin: sender === "admin",
-            readByFaculty: sender === "faculty"
-        });
+        const { data: newMsg, error } = await getSupabase()
+            .from("messages")
+            .insert([{
+                facultyId: assignedFacultyId,
+                department: dept,
+                sender,
+                senderName: senderName || (sender === "admin" ? "Campus Administrator" : "Faculty Member"),
+                senderEmail: senderEmail || "",
+                text,
+                room: room || "",
+                emailDispatched: false,
+                readByAdmin: sender === "admin",
+                readByFaculty: sender === "faculty"
+            }])
+            .select()
+            .single();
+        if (error) throwSupabaseError(error, "Failed to create message.");
 
         const roomName = `dept_${dept.toLowerCase().trim()}`;
         io.to(roomName).emit("new_message", newMsg);
@@ -534,7 +657,7 @@ app.post("/api/messages/department/:department", async (req, res) => {
         }
         io.emit("new_message", newMsg);
 
-        return res.status(201).json(newMsg);
+        return res.status(201).json(clientRecord(newMsg));
     } catch (error) {
         console.error("Create dept message error:", error);
         return res.status(500).json({ message: "Failed to create message: " + error.message });
@@ -546,8 +669,11 @@ app.patch("/api/messages/department/:department/read", async (req, res) => {
         const dept = decodeURIComponent(req.params.department);
         const { reader } = req.body;
         const update = reader === "faculty" ? { readByFaculty: true } : { readByAdmin: true };
-        const deptRegex = new RegExp(`^${dept.trim()}$`, "i");
-        await Message.updateMany({ department: deptRegex }, { $set: update });
+        const { error } = await getSupabase()
+            .from("messages")
+            .update(update)
+            .ilike("department", dept);
+        if (error) throwSupabaseError(error, "Failed to mark messages as read.");
         return res.json({ success: true });
     } catch (error) {
         console.error("Mark dept read error:", error);
@@ -555,23 +681,33 @@ app.patch("/api/messages/department/:department/read", async (req, res) => {
     }
 });
 
-// Two-Way Messages Route between Admin & Faculty
+// ── Two-Way Messages Route between Admin & Faculty ──────────────────────────
+
 app.get("/api/messages/faculty/:facultyId", async (req, res) => {
     try {
         const { facultyId } = req.params;
         let dept = "";
-        if (mongoose.Types.ObjectId.isValid(facultyId)) {
-            const faculty = await Faculty.findById(facultyId);
+        if (facultyId) {
+            const { data: faculty } = await getSupabase()
+                .from("faculty")
+                .select("department")
+                .eq("id", facultyId)
+                .single();
             if (faculty) dept = faculty.department;
         }
 
-        const queryConditions = [{ facultyId }];
+        const conditions = [`facultyId.eq.${facultyId}`];
         if (dept) {
-            queryConditions.push({ department: new RegExp(`^${dept.trim()}$`, "i") });
+            conditions.push(`department.ilike.${dept}`);
         }
 
-        const messages = await Message.find({ $or: queryConditions }).sort({ createdAt: 1 });
-        return res.json(messages);
+        const { data: messages, error } = await getSupabase()
+            .from("messages")
+            .select("*")
+            .or(conditions.join(","))
+            .order("createdAt", { ascending: true });
+        if (error) throwSupabaseError(error, "Failed to fetch messages.");
+        return res.json(clientRecords(data));
     } catch (error) {
         console.error("Fetch messages error:", error);
         return res.status(500).json({ message: "Failed to fetch messages: " + error.message });
@@ -591,8 +727,12 @@ app.post("/api/messages/faculty/:facultyId", async (req, res) => {
         let targetEmail = req.body.emailRecipient;
         let targetName = req.body.recipientName || "Instructor";
 
-        if (mongoose.Types.ObjectId.isValid(facultyId)) {
-            const faculty = await Faculty.findById(facultyId);
+        if (facultyId) {
+            const { data: faculty } = await getSupabase()
+                .from("faculty")
+                .select("department,email,name")
+                .eq("id", facultyId)
+                .single();
             if (faculty) {
                 if (!deptName) deptName = faculty.department;
                 if (!targetEmail) targetEmail = faculty.email;
@@ -626,20 +766,25 @@ app.post("/api/messages/faculty/:facultyId", async (req, res) => {
             }
         }
 
-        const newMsg = await Message.create({
-            facultyId,
-            department: deptName || "Computer Science",
-            sender,
-            senderName: senderName || (sender === "admin" ? "Campus Administrator" : "Faculty Member"),
-            senderEmail: senderEmail || "",
-            text,
-            room: room || "",
-            emailDispatched,
-            emailRecipient,
-            emailPreviewUrl,
-            readByAdmin: sender === "admin",
-            readByFaculty: sender === "faculty"
-        });
+        const { data: newMsg, error } = await getSupabase()
+            .from("messages")
+            .insert([{
+                facultyId,
+                department: deptName || "Computer Science",
+                sender,
+                senderName: senderName || (sender === "admin" ? "Campus Administrator" : "Faculty Member"),
+                senderEmail: senderEmail || "",
+                text,
+                room: room || "",
+                emailDispatched,
+                emailRecipient,
+                emailPreviewUrl,
+                readByAdmin: sender === "admin",
+                readByFaculty: sender === "faculty"
+            }])
+            .select()
+            .single();
+        if (error) throwSupabaseError(error, "Failed to create message.");
 
         io.to(`faculty_${facultyId}`).emit("new_message", newMsg);
         if (newMsg.department) {
@@ -647,7 +792,7 @@ app.post("/api/messages/faculty/:facultyId", async (req, res) => {
         }
         io.emit("new_message", newMsg);
 
-        return res.status(201).json(newMsg);
+        return res.status(201).json(clientRecord(newMsg));
     } catch (error) {
         console.error("Create message error:", error);
         return res.status(500).json({ message: "Failed to create message: " + error.message });
@@ -660,7 +805,11 @@ app.patch("/api/messages/faculty/:facultyId/read", async (req, res) => {
         const { reader } = req.body; // 'admin' or 'faculty'
 
         const update = reader === "faculty" ? { readByFaculty: true } : { readByAdmin: true };
-        await Message.updateMany({ facultyId }, { $set: update });
+        const { error } = await getSupabase()
+            .from("messages")
+            .update(update)
+            .eq("facultyId", facultyId);
+        if (error) throwSupabaseError(error, "Failed to mark messages as read.");
         return res.json({ success: true });
     } catch (error) {
         console.error("Mark read error:", error);
@@ -670,7 +819,7 @@ app.patch("/api/messages/faculty/:facultyId/read", async (req, res) => {
 
 app.get("/", (req, res) => {
     res.json({
-        message: "MERN backend is running!"
+        message: "Supabase backend is running!"
     });
 });
 
